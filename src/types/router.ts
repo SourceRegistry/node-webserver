@@ -106,6 +106,22 @@ interface NestedRouter {
     readonly middlewares: Middleware<any>[];
 }
 
+
+// Percent-encode a static route segment the way URL encodes request pathnames,
+// keeping already percent-encoded sequences (e.g. a route registered as "/caf%C3%A9") as-is.
+function encodeStaticSegment(segment: string): string {
+    return encodeURI(segment).replace(/%25([0-9A-Fa-f]{2})/g, '%$1');
+}
+
+// Decode a captured path parameter. A malformed percent-escape is a client error.
+function decodePathParam(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        throw new Response('Bad Request', {status: 400});
+    }
+}
+
 // Cache for regex creation
 class PathRegexCache {
     private static cache = new Map<string, {
@@ -427,14 +443,19 @@ export class Router<Locals extends App.Locals = App.Locals> {
             const match = pathname.match(route.regex);
             if (!match) continue;
 
-            const params = Object.fromEntries(
-                route.paramNames
-                    .map((name, i) => {
-                        const value = match[i + 1];
-                        return value === undefined ? undefined : [name, decodeURIComponent(value)];
-                    })
-                    .filter((entry): entry is [string, string] => entry !== undefined)
-            );
+            let params: Record<string, string>;
+            try {
+                params = Object.fromEntries(
+                    route.paramNames
+                        .map((name, i) => {
+                            const value = match[i + 1];
+                            return value === undefined ? undefined : [name, decodePathParam(value)];
+                        })
+                        .filter((entry): entry is [string, string] => entry !== undefined)
+                );
+            } catch {
+                return false;
+            }
 
             const enhancedEvent = {
                 ...event,
@@ -582,7 +603,7 @@ export class Router<Locals extends App.Locals = App.Locals> {
                 paramNames.push(paramName);
                 regexString += '/([^/]+)';
             } else {
-                regexString += '/' + part.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+                regexString += '/' + encodeStaticSegment(part).replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
             }
         }
         regexString += '/?$';
@@ -622,7 +643,7 @@ export class Router<Locals extends App.Locals = App.Locals> {
                 paramNames.push(paramName);
                 regexString += '/([^/]+)';
             } else {
-                regexString += '/' + part.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+                regexString += '/' + encodeStaticSegment(part).replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
             }
         }
         regexString += '(?=/|$)';
@@ -642,13 +663,13 @@ export class Router<Locals extends App.Locals = App.Locals> {
         if (nested.isCatchAll && nested.paramNames.length === 1) {
             const value = match[1]?.replace(/^\//, '');
             if (value !== undefined) {
-                params[nested.paramNames[0]] = decodeURIComponent(value);
+                params[nested.paramNames[0]] = decodePathParam(value);
             }
         } else {
             nested.paramNames.forEach((name, i) => {
                 const value = match[i + 1];
                 if (value !== undefined) {
-                    params[name] = decodeURIComponent(value);
+                    params[name] = decodePathParam(value);
                 }
             });
         }
@@ -742,7 +763,7 @@ export class Router<Locals extends App.Locals = App.Locals> {
                 route.paramNames
                     .map((name, i) => {
                         const value = match[i + 1];
-                        return value === undefined ? undefined : [name, decodeURIComponent(value)];
+                        return value === undefined ? undefined : [name, decodePathParam(value)];
                     })
                     .filter((entry): entry is [string, string] => entry !== undefined)
             );
